@@ -13,6 +13,8 @@
   let library = loadLibrary();
   let activeId = null;
   let activeUrl = null;
+  // File objects are retained in memory only for this app session.
+  const sessionFiles = new Map();
   let currentPage = 1;
   let pendingId = null;
   let toastTimer;
@@ -42,7 +44,7 @@
       const name=document.createElement('span'); name.className='file-name'; name.textContent=item.name;
       open.append(icon,name); open.addEventListener('click',()=>requestDocument(item.id));
       const remove=document.createElement('button'); remove.className='remove-file'; remove.type='button'; remove.title='Remove from library'; remove.setAttribute('aria-label',`Remove ${item.name} from library`); remove.textContent='×';
-      remove.addEventListener('click',e=>{e.stopPropagation(); if(confirm(`Remove “${item.name}” from this library? The original file in Files will not be deleted.`)){ library=library.filter(x=>x.id!==item.id); if(activeId===item.id) closeDocument(); saveLibrary(); renderLibrary(); }});
+      remove.addEventListener('click',e=>{e.stopPropagation(); if(confirm(`Remove “${item.name}” from this library? The original file in Files will not be deleted.`)){ library=library.filter(x=>x.id!==item.id); if(activeId===item.id) closeDocument(); sessionFiles.delete(item.id); saveLibrary(); renderLibrary(); }});
       row.append(open,remove); els.library.append(row);
     });
   }
@@ -51,18 +53,29 @@
   els.filePicker.addEventListener('change',()=>{
     const files=Array.from(els.filePicker.files||[]).filter(f=>f.type==='application/pdf'||f.name.toLowerCase().endsWith('.pdf'));
     if(!files.length) return;
+    if(pendingId){
+      const wanted=library.find(x=>x.id===pendingId);
+      const match=wanted && files.find(f=>f.name.toLowerCase()===wanted.name.toLowerCase());
+      if(match){sessionFiles.set(wanted.id,match);displayFile(wanted,match);}
+      else showToast(wanted ? 'Please choose the listed PDF to open it.' : 'That library item is no longer available.');
+      pendingId=null;
+      return;
+    }
     let added=0;
     files.forEach(file=>{
-      const existing=library.find(x=>x.name.toLowerCase()===file.name.toLowerCase());
-      if(!existing){library.push({id:makeId(),name:file.name});added++;}
+      let item=library.find(x=>x.name.toLowerCase()===file.name.toLowerCase());
+      if(!item){item={id:makeId(),name:file.name};library.push(item);added++;}
+      sessionFiles.set(item.id,file);
     });
     saveLibrary(); renderLibrary();
-    if(files.length===1){ const item=library.find(x=>x.name.toLowerCase()===files[0].name.toLowerCase()); if(item) displayFile(item,files[0]); }
-    else showToast(`${added} document${added===1?'':'s'} added to your list. Select one to open it.`);
+    if(files.length===1){const item=library.find(x=>x.name.toLowerCase()===files[0].name.toLowerCase());if(item)displayFile(item,files[0]);}
+    else showToast(added+' document'+(added===1?'':'s')+' added. You can open them from the list during this session.');
   });
   function makeId(){ return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,9); }
   function requestDocument(id){
     const item=library.find(x=>x.id===id); if(!item)return;
+    const sessionFile=sessionFiles.get(id);
+    if(sessionFile){displayFile(item,sessionFile);return;}
     pendingId=id; els.modalMessage.textContent=`Choose “${item.name}” in the Files picker. The PDF will be opened directly; it will not be copied into the app.`;
     els.reselectModal.hidden=false;
   }
