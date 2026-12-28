@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#182230">
+<meta name="description" content="A private, local-first PDF reader for iPad.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src blob:; frame-src blob:; worker-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none';">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="styles.css">
+<title>PDF Reader</title>
+</head>
+<body>
+<div class="app" id="app">
+  <header class="topbar">
+    <button class="icon-btn" id="sidebarToggle" aria-label="Show or hide document list" title="Show or hide documents">☰</button>
+    <div class="brand">PDF Reader</div>
+    <div class="top-spacer"></div>
+    <button class="text-btn" id="addButton">＋ Add PDFs</button>
+    <input id="filePicker" type="file" accept="application/pdf,.pdf" multiple hidden>
+  </header>
+  <main class="workspace">
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-heading">
+        <span>DOCUMENTS</span>
+        <button class="small-icon-btn" id="sidebarAdd" aria-label="Add PDFs" title="Add PDFs">＋</button>
+      </div>
+      <div class="library" id="library" aria-label="PDF library"></div>
+      <div class="sidebar-footer">
+        <div class="privacy-note"><span class="lock">▣</span><span>Files stay on this iPad.<br>No document uploads.</span></div>
+      </div>
+    </aside>
+    <div class="resize-handle" id="resizeHandle" role="separator" aria-orientation="vertical" aria-label="Resize document list" tabindex="0"></div>
+    <section class="viewer" id="viewer">
+      <div class="welcome" id="welcome">
+        <div class="welcome-icon">▤</div>
+        <h1>Your PDF library</h1>
+        <p>Add PDF files from the Files app, then choose a document from the list.</p>
+        <button class="primary-btn" id="welcomeAdd">＋ Add PDFs</button>
+        <p class="subtle">Your library remembers document names, not copies of the PDFs.</p>
+      </div>
+      <div class="document-bar" id="documentBar" hidden>
+        <div class="document-title" id="documentTitle">No document selected</div>
+        <div class="page-controls">
+          <button class="page-btn" id="prevPage" aria-label="Previous page" title="Previous page">‹</button>
+          <label class="page-label" for="pageNumber">PAGE</label>
+          <input id="pageNumber" class="page-input" type="number" min="1" value="1" inputmode="numeric" aria-label="Page number">
+          <button class="page-btn" id="nextPage" aria-label="Next page" title="Next page">›</button>
+        </div>
+      </div>
+      <div class="pdf-stage" id="pdfStage" hidden>
+        <div class="pdf-hint" id="pdfHint">Choose a PDF from your library.</div>
+        <iframe id="pdfFrame" title="PDF document" aria-label="PDF document"></iframe>
+      </div>
+      <div class="statusbar" id="statusbar" hidden><span id="statusText">Select a document to begin.</span><button id="closeDocument" class="close-btn">Close document</button></div>
+    </section>
+  </main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="modal-backdrop" id="reselectModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <h2 id="modalTitle">Locate this PDF</h2>
+      <p id="modalMessage">Choose the original PDF in Files to open it.</p>
+      <div class="modal-actions"><button class="secondary-btn" id="cancelReselect">Cancel</button><button class="primary-btn" id="chooseAgain">Choose PDF</button></div>
+    </div>
+  </div>
+</div>
+<script src="app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "PDF Reader",
+  "short_name": "PDF Reader",
+  "description": "A private, local-first PDF reader.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#111923",
+  "theme_color": "#182230",
+  "icons": []
+}
