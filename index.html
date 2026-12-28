@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#182230">
 <meta name="description" content="A private, local-first PDF reader for iPad.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; object-src blob:; frame-src blob:; worker-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; font-src 'self' data: blob:; style-src 'self'; img-src 'self' data: blob:; object-src blob:; frame-src blob:; worker-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none';">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="styles.css">
 <title>PDF Reader</title>
@@ -37,7 +37,7 @@
         <h1>Your PDF library</h1>
         <p>Add PDF files from the Files app, then choose a document from the list.</p>
         <button class="primary-btn" id="welcomeAdd">＋ Add PDFs</button>
-        <p class="subtle">Your library remembers document names, not copies of the PDFs.</p>
+        <p class="subtle">A copy of each PDF is saved in this app on your iPad. Keep your originals in Files.</p>
       </div>
       <div class="document-bar" id="documentBar" hidden>
         <div class="document-title" id="documentTitle">No document selected</div>
@@ -45,14 +45,16 @@
           <button class="page-btn" id="prevPage" aria-label="Previous page" title="Previous page">‹</button>
           <label class="page-label" for="pageNumber">PAGE</label>
           <input id="pageNumber" class="page-input" type="number" min="1" value="1" inputmode="numeric" aria-label="Page number">
+          <span id="pageCount"></span>
           <button class="page-btn" id="nextPage" aria-label="Next page" title="Next page">›</button>
+          <button class="page-btn" id="zoomOut" aria-label="Zoom out">−</button>
+          <button class="page-btn" id="zoomIn" aria-label="Zoom in">+</button>
+          <button id="closeDocument" class="close-btn">Close</button>
         </div>
       </div>
       <div class="pdf-stage" id="pdfStage" hidden>
-        <div class="pdf-hint" id="pdfHint">Choose a PDF from your library.</div>
-        <iframe id="pdfFrame" title="PDF document" aria-label="PDF document"></iframe>
+        <div id="pages"></div>
       </div>
-      <div class="statusbar" id="statusbar" hidden><span id="statusText">Select a document to begin.</span><button id="closeDocument" class="close-btn">Close document</button></div>
     </section>
   </main>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -64,6 +66,6 @@
     </div>
   </div>
 </div>
-<script src="app.js" defer></script>
+<script type="module" src="app.js"></script>
 </body>
 </html>

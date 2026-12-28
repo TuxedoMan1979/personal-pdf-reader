@@ -2,11 +2,9 @@
 
 A small, local-first web app designed for iPad Safari. It has a collapsible/resizable document list, local PDF selection, a PDF display area, page-number controls, and a remembered list of filenames.
 
-## Important prototype limitation
+## How it works
 
-This first version deliberately does **not** copy PDFs into app storage or upload them. The library stores only document names and IDs in browser local storage. When a saved library item is tapped, the app asks you to locate the original PDF again in Files. Selecting a PDF directly from the Add PDFs button both adds it to the list and opens it.
-
-The PDF itself is displayed using Safari's built-in PDF viewer. Continuous scrolling and native zoom are delegated to Safari. The page-number buttons use the standard `#page=N` PDF fragment; exact behaviour can vary by iPadOS/Safari version and must be tested on the target iPad.
+PDFs are drawn by the bundled PDF.js library (see vendor/LICENSE). Tap the left or right half of a page to go back or forward; swipe to scroll. A copy of each PDF is saved in the browser's storage (IndexedDB) on the iPad. Keep the originals in Files, because clearing website data removes the copies. Upload the whole folder, including vendor/.
 
 ## Hosting and installation
 
@@ -21,15 +19,12 @@ The app makes no application-level network requests for PDFs. Its service worker
 
 ## Security notes
 
-- No analytics, advertising, tracking, third-party scripts, or external runtime dependencies.
+- No analytics, advertising, tracking, third-party scripts, or externally loaded dependencies.
 - A restrictive Content Security Policy is included.
 - The app does not request microphone, camera, contacts, location, or photo-library permissions.
 - A selected PDF is available to the page in memory while it is open. As with any web app, malicious code served from the app's origin could potentially read a PDF you select and attempt to transmit it. The CSP limits connections to the same origin, but a compromised hosting account or origin remains a security risk.
-- The library metadata is stored in localStorage. Clearing Safari website data can remove the list.
+- The document list is stored in localStorage and the PDF copies in IndexedDB. Clearing Safari website data can remove the list.
 
-## Known limitations / next development steps
+## Still to test on the iPad
 
-- Test the native PDF iframe on the exact iPadOS build.
-- Verify whether `#page=N` navigation works consistently in the embedded PDF viewer. The browser's built-in PDF viewer controls may vary.
-- Test whether Home Screen web app storage and file-picker behaviour persist as expected.
-- Add proper app icons and refine the UI after on-device testing.
+Tap and swipe behaviour, large PDFs, rotation, and offline use. Password-protected PDFs are not supported.

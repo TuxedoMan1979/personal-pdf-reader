@@ -1,128 +1,233 @@
-(() => {
-  'use strict';
-  const KEY = 'private-pdf-reader-library-v1';
-  const $ = id => document.getElementById(id);
-  const els = {
-    sidebar:$('sidebar'), sidebarToggle:$('sidebarToggle'), resizeHandle:$('resizeHandle'), library:$('library'),
-    addButton:$('addButton'), sidebarAdd:$('sidebarAdd'), welcomeAdd:$('welcomeAdd'), filePicker:$('filePicker'),
-    welcome:$('welcome'), documentBar:$('documentBar'), documentTitle:$('documentTitle'), pdfStage:$('pdfStage'),
-    pdfFrame:$('pdfFrame'), pageNumber:$('pageNumber'), prevPage:$('prevPage'), nextPage:$('nextPage'),
-    statusbar:$('statusbar'), statusText:$('statusText'), closeDocument:$('closeDocument'), toast:$('toast'),
-    reselectModal:$('reselectModal'), modalMessage:$('modalMessage'), chooseAgain:$('chooseAgain'), cancelReselect:$('cancelReselect')
-  };
-  let library = loadLibrary();
-  let activeId = null;
-  let activeUrl = null;
-  // File objects are retained in memory only for this app session.
-  const sessionFiles = new Map();
-  let currentPage = 1;
-  let pendingId = null;
-  let toastTimer;
-  let sidebarWidth = Number(localStorage.getItem('pdf-reader-sidebar-width')) || 290;
-  document.documentElement.style.setProperty('--sidebar-width', `${sidebarWidth}px`);
+import * as pdfjs from './vendor/pdf.min.js';
+pdfjs.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.js';
 
-  function loadLibrary(){
-    try { const value = JSON.parse(localStorage.getItem(KEY) || '[]'); return Array.isArray(value) ? value.filter(x => x && typeof x.id==='string' && typeof x.name==='string') : []; }
-    catch { return []; }
+const KEY = 'private-pdf-reader-library-v1';
+const $ = id => document.getElementById(id);
+const stage = $('pdfStage'), pagesEl = $('pages'), picker = $('filePicker'), sidebar = $('sidebar'), handle = $('resizeHandle');
+
+let library = [];
+try { library = JSON.parse(localStorage.getItem(KEY) || '[]').filter(x => x && x.id && x.name); } catch {}
+let activeId = null, pendingId = null, doc = null, loadingTask = null, observer = null;
+let pages = [], current = 1, zoom = 1, ticket = 0, jumpTop = null, laidOutWidth = 0, toastTimer, resizeTimer;
+
+const saveLibrary = () => { try { localStorage.setItem(KEY, JSON.stringify(library)); } catch { toast('Could not save the document list.'); } };
+function toast(message) {
+  const t = $('toast'); t.textContent = message; t.classList.add('visible');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('visible'), 3500);
+}
+
+/* Saved copies (IndexedDB) */
+const dbReady = new Promise((resolve, reject) => {
+  const r = indexedDB.open('pdf-reader', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('files');
+  r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
+});
+dbReady.catch(() => {});
+async function store(mode, action) {
+  const db = await dbReady;
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('files', mode), req = action(tx.objectStore('files'));
+    tx.oncomplete = () => resolve(req.result);
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+const getCopy = id => store('readonly', s => s.get(id));
+const putCopy = (id, data) => store('readwrite', s => s.put(data, id));
+const deleteCopy = id => store('readwrite', s => s.delete(id));
+const hashOf = async data => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), b => b.toString(16).padStart(2, '0')).join('');
+
+/* Library */
+function renderLibrary() {
+  const list = $('library'); list.replaceChildren();
+  if (!library.length) {
+    const p = document.createElement('div'); p.className = 'empty-library';
+    p.textContent = 'Your document list is empty. Use “Add PDFs” to choose files from Files.';
+    return list.append(p);
   }
-  function saveLibrary(){
-    try { localStorage.setItem(KEY, JSON.stringify(library)); }
-    catch { showToast('Could not save the document list in this browser.'); }
+  for (const item of library) {
+    const row = document.createElement('div'); row.className = 'file-item' + (item.id === activeId ? ' selected' : '');
+    const open = document.createElement('button'); open.className = 'file-open';
+    const icon = document.createElement('span'); icon.className = 'file-icon'; icon.textContent = 'PDF';
+    const name = document.createElement('span'); name.className = 'file-name';
+    const twins = library.filter(x => x.name === item.name).length > 1;
+    name.textContent = item.name + (twins && item.size ? ` (${(item.size / 1048576).toFixed(2)} MB)` : '');
+    open.append(icon, name); open.onclick = () => openSaved(item);
+    const remove = document.createElement('button'); remove.className = 'remove-file'; remove.textContent = '×';
+    remove.setAttribute('aria-label', `Remove ${item.name}`);
+    remove.onclick = async () => {
+      if (!confirm(`Remove “${item.name}” and its saved copy? The original in Files is not deleted.`)) return;
+      library = library.filter(x => x.id !== item.id); saveLibrary();
+      if (activeId === item.id) closeDocument(); else renderLibrary();
+      try { await deleteCopy(item.id); } catch {}
+    };
+    row.append(open, remove); list.append(row);
   }
-  function showToast(message){
-    els.toast.textContent = message; els.toast.classList.add('visible');
-    clearTimeout(toastTimer); toastTimer = setTimeout(()=>els.toast.classList.remove('visible'),3200);
-  }
-  function escapeText(s){ return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-  function renderLibrary(){
-    els.library.replaceChildren();
-    if(!library.length){ const p=document.createElement('div'); p.className='empty-library'; p.textContent='Your document list is empty. Use “Add PDFs” to choose files from Files.'; els.library.append(p); return; }
-    library.forEach(item=>{
-      const row=document.createElement('div'); row.className='file-item'+(item.id===activeId?' selected':''); row.setAttribute('role','group');
-      const open=document.createElement('button'); open.className='file-item'; open.style.cssText='padding:0;border:0;margin:0;min-width:0;flex:1;background:transparent';
-      const icon=document.createElement('span'); icon.className='file-icon'; icon.textContent='PDF';
-      const name=document.createElement('span'); name.className='file-name'; name.textContent=item.name;
-      open.append(icon,name); open.addEventListener('click',()=>requestDocument(item.id));
-      const remove=document.createElement('button'); remove.className='remove-file'; remove.type='button'; remove.title='Remove from library'; remove.setAttribute('aria-label',`Remove ${item.name} from library`); remove.textContent='×';
-      remove.addEventListener('click',e=>{e.stopPropagation(); if(confirm(`Remove “${item.name}” from this library? The original file in Files will not be deleted.`)){ library=library.filter(x=>x.id!==item.id); if(activeId===item.id) closeDocument(); sessionFiles.delete(item.id); saveLibrary(); renderLibrary(); }});
-      row.append(open,remove); els.library.append(row);
-    });
-  }
-  function openPicker(){ els.filePicker.value=''; els.filePicker.click(); }
-  [els.addButton,els.sidebarAdd,els.welcomeAdd].forEach(b=>b.addEventListener('click',openPicker));
-  els.filePicker.addEventListener('change',()=>{
-    const files=Array.from(els.filePicker.files||[]).filter(f=>f.type==='application/pdf'||f.name.toLowerCase().endsWith('.pdf'));
-    if(!files.length) return;
-    if(pendingId){
-      const wanted=library.find(x=>x.id===pendingId);
-      const match=wanted && files.find(f=>f.name.toLowerCase()===wanted.name.toLowerCase());
-      if(match){sessionFiles.set(wanted.id,match);displayFile(wanted,match);}
-      else showToast(wanted ? 'Please choose the listed PDF to open it.' : 'That library item is no longer available.');
-      pendingId=null;
-      return;
+}
+
+async function openSaved(item) {
+  let data;
+  try { data = await getCopy(item.id); } catch {}
+  if (data) return show(item, data);
+  pendingId = item.id;
+  $('modalMessage').textContent = `There is no saved copy of “${item.name}” yet. Choose it once in Files.`;
+  $('reselectModal').hidden = false;
+}
+
+async function addFile(file, target) {
+  const data = await file.arrayBuffer();
+  const hash = await hashOf(data);
+  if (target) {
+    if (target.hash ? target.hash !== hash : target.name !== file.name) {
+      toast(`That is not “${target.name}”. Tap it again to choose the right file.`); return null;
     }
-    let added=0;
-    files.forEach(file=>{
-      let item=library.find(x=>x.name.toLowerCase()===file.name.toLowerCase());
-      if(!item){item={id:makeId(),name:file.name};library.push(item);added++;}
-      sessionFiles.set(item.id,file);
-    });
-    saveLibrary(); renderLibrary();
-    if(files.length===1){const item=library.find(x=>x.name.toLowerCase()===files[0].name.toLowerCase());if(item)displayFile(item,files[0]);}
-    else showToast(added+' document'+(added===1?'':'s')+' added. You can open them from the list during this session.');
-  });
-  function makeId(){ return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,9); }
-  function requestDocument(id){
-    const item=library.find(x=>x.id===id); if(!item)return;
-    const sessionFile=sessionFiles.get(id);
-    if(sessionFile){displayFile(item,sessionFile);return;}
-    pendingId=id; els.modalMessage.textContent=`Choose “${item.name}” in the Files picker. The PDF will be opened directly; it will not be copied into the app.`;
-    els.reselectModal.hidden=false;
+  } else {
+    target = library.find(x => x.hash === hash) || library.find(x => !x.hash && x.name === file.name);
   }
-  els.chooseAgain.addEventListener('click',()=>{els.reselectModal.hidden=true;openPicker();});
-  els.cancelReselect.addEventListener('click',()=>{els.reselectModal.hidden=true;pendingId=null;});
-  function displayFile(item,file){
-    if(activeUrl) URL.revokeObjectURL(activeUrl);
-    activeId=item.id; currentPage=1; activeUrl=URL.createObjectURL(file);
-    els.welcome.hidden=true; els.documentBar.hidden=false; els.pdfStage.hidden=false; els.statusbar.hidden=false;
-    els.documentTitle.textContent=item.name; els.pageNumber.value='1';
-    els.pdfFrame.src=activeUrl+'#page=1&view=FitH';
-    els.statusText.textContent='Opened locally on this iPad. Original PDF remains in Files.';
-    els.pdfStage.classList.add('show-hint'); setTimeout(()=>els.pdfStage.classList.remove('show-hint'),2500);
-    renderLibrary();
-  }
-  function closeDocument(){
-    if(activeUrl) URL.revokeObjectURL(activeUrl); activeUrl=null; activeId=null; currentPage=1;
-    els.pdfFrame.removeAttribute('src'); els.welcome.hidden=false; els.documentBar.hidden=true; els.pdfStage.hidden=true; els.statusbar.hidden=true; renderLibrary();
-  }
-  els.closeDocument.addEventListener('click',closeDocument);
-  function goToPage(page){
-    const n=Math.max(1,Math.floor(Number(page)||1)); currentPage=n; els.pageNumber.value=String(n);
-    if(activeUrl){ els.pdfFrame.src=activeUrl+`#page=${n}&view=FitH`; }
-  }
-  els.prevPage.addEventListener('click',()=>goToPage(currentPage-1));
-  els.nextPage.addEventListener('click',()=>goToPage(currentPage+1));
-  els.pageNumber.addEventListener('change',()=>goToPage(els.pageNumber.value));
-  els.pageNumber.addEventListener('keydown',e=>{if(e.key==='Enter'){goToPage(els.pageNumber.value);els.pageNumber.blur();}});
-  els.sidebarToggle.addEventListener('click',()=>{
-    const hidden=els.sidebar.classList.toggle('collapsed'); els.resizeHandle.hidden=hidden;
-    els.sidebarToggle.setAttribute('aria-expanded',String(!hidden));
-  });
-  // Pointer-based divider resizing works with mouse, trackpad and touch.
-  let dragging=false;
-  els.resizeHandle.addEventListener('pointerdown',e=>{dragging=true;els.resizeHandle.setPointerCapture(e.pointerId);e.preventDefault();});
-  els.resizeHandle.addEventListener('pointermove',e=>{
-    if(!dragging)return; const width=Math.max(155,Math.min(Math.round(window.innerWidth*.48),e.clientX));
-    sidebarWidth=width;document.documentElement.style.setProperty('--sidebar-width',`${width}px`);
-  });
-  const stopDrag=()=>{if(dragging){dragging=false;localStorage.setItem('pdf-reader-sidebar-width',String(sidebarWidth));}};
-  els.resizeHandle.addEventListener('pointerup',stopDrag);els.resizeHandle.addEventListener('pointercancel',stopDrag);
-  els.resizeHandle.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){sidebarWidth=Math.max(155,Math.min(Math.round(window.innerWidth*.48),sidebarWidth+(e.key==='ArrowRight'?15:-15)));document.documentElement.style.setProperty('--sidebar-width',`${sidebarWidth}px`);localStorage.setItem('pdf-reader-sidebar-width',String(sidebarWidth));e.preventDefault();}});
-  // The browser's native PDF viewer provides continuous scrolling and its own zoom controls.
-  // Page buttons use the standard PDF URL fragment supported by Safari's PDF viewer.
-  window.addEventListener('beforeunload',()=>{if(activeUrl)URL.revokeObjectURL(activeUrl);});
-  if('serviceWorker' in navigator && location.protocol.startsWith('http')){
-    window.addEventListener('load',()=>navigator.serviceWorker.register('./service-worker.js').catch(()=>{}));
+  const item = target || { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8), name: file.name };
+  item.hash = hash; item.size = file.size;
+  if (!library.includes(item)) library.push(item);
+  let saved = true;
+  try { await putCopy(item.id, data); } catch { saved = false; }
+  saveLibrary();
+  if (!saved) toast('Could not save a copy. You will need to choose this file again next time.');
+  return { item, data };
+}
+
+picker.onchange = async () => {
+  const files = Array.from(picker.files || []);
+  const target = library.find(x => x.id === pendingId); pendingId = null;
+  const added = [];
+  for (const file of target ? files.slice(0, 1) : files) {
+    try { const result = await addFile(file, target); if (result) added.push(result); }
+    catch { toast(`Could not read “${file.name}”.`); }
   }
   renderLibrary();
-})();
+  if (added.length === 1) show(added[0].item, added[0].data);
+  else if (added.length) toast(`${added.length} documents ready. Tap one to open it.`);
+  if (added.length) navigator.storage?.persist?.().catch(() => {});
+};
+function openPicker(forId = null) { pendingId = forId; picker.value = ''; picker.click(); }
+for (const id of ['addButton', 'sidebarAdd', 'welcomeAdd']) $(id).onclick = () => openPicker();
+$('chooseAgain').onclick = () => { $('reselectModal').hidden = true; openPicker(pendingId); };
+$('cancelReselect').onclick = () => { $('reselectModal').hidden = true; pendingId = null; };
+
+/* Viewer */
+function setView(open) { $('welcome').hidden = open; $('documentBar').hidden = !open; stage.hidden = !open; }
+function release() {
+  ticket++; observer?.disconnect();
+  for (const p of pages) free(p);
+  pages = []; pagesEl.replaceChildren(); loadingTask?.destroy(); loadingTask = doc = null;
+}
+function closeDocument() { release(); activeId = null; setView(false); renderLibrary(); }
+$('closeDocument').onclick = closeDocument;
+
+async function show(item, data) {
+  release(); const mine = ticket;
+  activeId = item.id; current = 1; zoom = 1; setView(true); renderLibrary();
+  $('documentTitle').textContent = item.name; $('pageCount').textContent = 'Loading…';
+  try {
+    const task = loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(data.slice(0)), cMapUrl: './vendor/cmaps/', cMapPacked: true,
+      standardFontDataUrl: './vendor/standard_fonts/', wasmUrl: './vendor/wasm/', isEvalSupported: false
+    });
+    const loaded = await task.promise;
+    const sizes = [];
+    for (let n = 1; n <= loaded.numPages; n++) {
+      const page = await loaded.getPage(n), v = page.getViewport({ scale: 1 });
+      if (mine !== ticket) return;
+      sizes.push({ page, w: v.width, h: v.height });
+    }
+    doc = loaded;
+    pages = sizes.map((s, i) => {
+      const el = document.createElement('div'); el.className = 'page'; el.dataset.n = i + 1;
+      pagesEl.append(el); return { ...s, el, canvas: null, task: null };
+    });
+    $('pageCount').textContent = `of ${doc.numPages}`; $('pageNumber').max = doc.numPages;
+    layout(); goTo(1);
+  } catch (error) {
+    if (mine !== ticket) return;
+    closeDocument();
+    toast(error?.name === 'PasswordException' ? 'Password-protected PDFs are not supported yet.' : 'This PDF could not be opened.');
+  }
+}
+
+function free(p) {
+  p.task?.cancel(); p.task = null;
+  if (p.canvas) { p.canvas.width = p.canvas.height = 0; p.canvas.remove(); p.canvas = null; }
+}
+async function render(p) {
+  if (p.canvas) return;
+  const canvas = p.canvas = document.createElement('canvas');
+  const cssScale = p.el.clientWidth / p.w;
+  // Cap the pixel count so large pages do not exhaust iPad canvas memory.
+  const ratio = Math.min(window.devicePixelRatio || 1, Math.sqrt(8e6 / (p.w * p.h * cssScale * cssScale)));
+  const viewport = p.page.getViewport({ scale: cssScale * ratio });
+  canvas.width = Math.floor(viewport.width); canvas.height = Math.floor(viewport.height);
+  p.el.append(canvas);
+  p.task = p.page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport });
+  try { await p.task.promise; } catch (e) { if (e?.name !== 'RenderingCancelledException') toast('A page could not be drawn.'); }
+}
+// Size every page to the reading area, and draw only those near the screen.
+function layout() {
+  observer?.disconnect();
+  laidOutWidth = stage.clientWidth;
+  const width = Math.max(100, laidOutWidth - 16) * zoom;
+  for (const p of pages) { free(p); p.el.style.width = `${width}px`; p.el.style.height = `${width * p.h / p.w}px`; }
+  observer = new IntersectionObserver(entries => {
+    for (const e of entries) { const p = pages[e.target.dataset.n - 1]; if (e.isIntersecting) render(p); else free(p); }
+  }, { root: stage, rootMargin: '100% 0px' });
+  for (const p of pages) observer.observe(p.el);
+}
+function setCurrent(n) { current = n; $('pageNumber').value = n; }
+function goTo(value) {
+  if (!pages.length) return;
+  const n = Math.max(1, Math.min(pages.length, Math.floor(Number(value)) || current));
+  stage.scrollTop = pages[n - 1].el.offsetTop - 8;
+  jumpTop = stage.scrollTop; setCurrent(n);
+}
+stage.addEventListener('scroll', () => {
+  if (jumpTop !== null && Math.abs(stage.scrollTop - jumpTop) < 2) return;
+  jumpTop = null;
+  const mark = stage.scrollTop + stage.clientHeight / 3;
+  let n = 1;
+  while (n < pages.length && pages[n].el.offsetTop <= mark) n++;
+  if (pages.length) setCurrent(n);
+}, { passive: true });
+// A swipe scrolls and does not fire click; only a tap turns the page.
+stage.addEventListener('click', e => {
+  const box = stage.getBoundingClientRect();
+  goTo(current + (e.clientX < box.left + box.width / 2 ? -1 : 1));
+});
+$('prevPage').onclick = () => goTo(current - 1);
+$('nextPage').onclick = () => goTo(current + 1);
+$('pageNumber').onchange = e => goTo(e.target.value);
+function relayout() { if (!pages.length) return; const n = current; layout(); goTo(n); }
+function setZoom(z) { zoom = Math.max(1, Math.min(3, z)); relayout(); }
+$('zoomOut').onclick = () => setZoom(zoom - .25);
+$('zoomIn').onclick = () => setZoom(zoom + .25);
+new ResizeObserver(() => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (stage.clientWidth && stage.clientWidth !== laidOutWidth) relayout(); }, 150);
+}).observe(stage);
+
+/* Side menu */
+function setWidth(w) {
+  const width = Math.max(190, Math.min(Math.round(innerWidth * .48), w));
+  document.documentElement.style.setProperty('--sidebar-width', `${width}px`);
+  try { localStorage.setItem('pdf-reader-sidebar-width', width); } catch {}
+}
+try { setWidth(Number(localStorage.getItem('pdf-reader-sidebar-width')) || 290); } catch {}
+$('sidebarToggle').onclick = () => {
+  const hidden = sidebar.classList.toggle('collapsed'); handle.hidden = hidden;
+  $('sidebarToggle').setAttribute('aria-expanded', String(!hidden));
+};
+let dragging = false;
+handle.onpointerdown = e => { dragging = true; handle.setPointerCapture(e.pointerId); e.preventDefault(); };
+handle.onpointermove = e => { if (dragging) setWidth(e.clientX); };
+handle.onpointerup = handle.onpointercancel = () => { dragging = false; };
+handle.onkeydown = e => {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { setWidth(sidebar.offsetWidth + (e.key === 'ArrowRight' ? 15 : -15)); e.preventDefault(); }
+};
+
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./service-worker.js').catch(() => {});
+renderLibrary();
