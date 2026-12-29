@@ -44,7 +44,7 @@ function renderLibrary() {
     p.textContent = 'Your document list is empty. Use “Add PDFs” to choose files from Files.';
     return list.append(p);
   }
-  for (const item of library) {
+  for (const item of [...library].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))) {
     const row = document.createElement('div'); row.className = 'file-item' + (item.id === activeId ? ' selected' : '');
     const open = document.createElement('button'); open.className = 'file-open';
     const star = document.createElement('button'); star.className = 'star' + (item.star ? ' on' : '');
@@ -309,3 +309,77 @@ handle.onkeydown = e => {
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./service-worker.js').catch(() => {});
 renderLibrary();
+
+/* Metronome. It always starts off; only the tempo is remembered. */
+const BPM_KEY = 'pdf-reader-bpm';
+const clampBpm = n => Math.max(30, Math.min(240, Math.round(n)));
+let bpm = 60, audio = null, beatTimer = null, nextBeat = 0, holdTimer = null, typed = '', fresh = true;
+try { bpm = clampBpm(Number(localStorage.getItem(BPM_KEY)) || 60); } catch {}
+function setBpm(n) {
+  bpm = clampBpm(n); $('bpmValue').textContent = bpm;
+  try { localStorage.setItem(BPM_KEY, bpm); } catch {}
+}
+function click(time) {
+  const osc = audio.createOscillator(), gain = audio.createGain();
+  osc.frequency.value = 1500;
+  gain.gain.setValueAtTime(0.8, time); gain.gain.exponentialRampToValueAtTime(0.001, time + 0.05);
+  osc.connect(gain).connect(audio.destination); osc.start(time); osc.stop(time + 0.06);
+}
+// Queue beats slightly ahead on the audio clock, so drawing pages does not shift them.
+function schedule() {
+  if (nextBeat < audio.currentTime) nextBeat = audio.currentTime + 0.05;
+  while (nextBeat < audio.currentTime + 0.3) { click(nextBeat); nextBeat += 60 / bpm; }
+}
+function showPlaying(on) {
+  const b = $('metroToggle'); b.textContent = on ? '\u25A0\uFE0E' : '\u25B6\uFE0E';
+  b.setAttribute('aria-label', on ? 'Stop metronome' : 'Start metronome');
+}
+function startMetronome() {
+  // "playback" lets the click sound in Silent Mode where Safari supports it.
+  if (navigator.audioSession) navigator.audioSession.type = 'playback';
+  try { audio = new (window.AudioContext || window.webkitAudioContext)(); } catch { return toast('Sound is not available.'); }
+  audio.resume(); nextBeat = audio.currentTime + 0.1; schedule();
+  beatTimer = setInterval(schedule, 25); showPlaying(true);
+}
+function stopMetronome() {
+  if (!audio) return;
+  clearInterval(beatTimer); audio.close(); audio = null; showPlaying(false);
+  if (navigator.audioSession) navigator.audioSession.type = 'auto';
+}
+$('metroToggle').onclick = () => audio ? stopMetronome() : startMetronome();
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopMetronome(); });
+window.addEventListener('pagehide', stopMetronome);
+
+// Holding - or + repeats, slowly at first and then faster.
+const stopHold = () => clearTimeout(holdTimer);
+for (const [id, step] of [['bpmDown', -1], ['bpmUp', 1]]) {
+  const b = $(id);
+  b.addEventListener('pointerdown', e => {
+    if (e.button) return;
+    stopHold(); setBpm(bpm + step);
+    let delay = 260;
+    const repeat = () => { setBpm(bpm + step); delay = Math.max(40, delay * 0.85); holdTimer = setTimeout(repeat, delay); };
+    holdTimer = setTimeout(repeat, 450);
+  });
+  for (const type of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(type, stopHold);
+  b.addEventListener('click', e => { if (e.detail === 0) setBpm(bpm + step); });
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
+
+const showTyped = () => { $('keypadValue').textContent = typed || '–'; };
+const closeKeypad = () => { $('keypad').hidden = true; };
+$('bpmValue').onclick = () => { typed = String(bpm); fresh = true; showTyped(); $('keypad').hidden = false; };
+for (const key of document.querySelectorAll('[data-key]')) key.onclick = () => {
+  const k = key.dataset.key;
+  if (k === 'clear') typed = '';
+  else if (k === 'back') typed = typed.slice(0, -1);
+  else typed = ((fresh ? '' : typed) + k).slice(0, 3);
+  fresh = false; showTyped();
+};
+$('keypadClose').onclick = $('keypadCancel').onclick = closeKeypad;
+$('keypadEnter').onclick = () => {
+  const n = Number(typed);
+  if (n < 30 || n > 240) return toast('Enter a tempo from 30 to 240.');
+  setBpm(n); closeKeypad();
+};
+setBpm(bpm);

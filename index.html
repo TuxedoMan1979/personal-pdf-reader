@@ -21,7 +21,15 @@
       </div>
       <div class="library" id="library" aria-label="PDF library"></div>
       <div class="sidebar-footer">
-        <div class="privacy-note"><span class="lock">▣</span><span>Files stay on this iPad.<br>No document uploads.</span></div>
+        <div class="metro" role="group" aria-label="Metronome">
+          <span class="metro-title">METRONOME (BPM)</span>
+          <div class="metro-row">
+            <button class="metro-btn" id="bpmDown" aria-label="Slower">−</button>
+            <button class="metro-btn" id="bpmValue" aria-label="Set tempo">60</button>
+            <button class="metro-btn" id="bpmUp" aria-label="Faster">+</button>
+            <button class="metro-btn play" id="metroToggle" aria-label="Start metronome">▶&#xFE0E;</button>
+          </div>
+        </div>
       </div>
     </aside>
     <div class="resize-handle" id="resizeHandle" role="separator" aria-orientation="vertical" aria-label="Resize document list" tabindex="0"></div>
@@ -54,6 +62,14 @@
   </main>
   <input id="filePicker" type="file" accept="application/pdf,.pdf" multiple hidden>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <div class="modal-backdrop" id="keypad" hidden>
+    <div class="modal keypad" role="dialog" aria-modal="true" aria-label="Set tempo">
+      <div class="keypad-head"><span>Tempo (30–240)</span><button id="keypadClose" aria-label="Close">✕</button></div>
+      <output id="keypadValue"></output>
+      <div class="keys"><button data-key="1">1</button><button data-key="2">2</button><button data-key="3">3</button><button data-key="4">4</button><button data-key="5">5</button><button data-key="6">6</button><button data-key="7">7</button><button data-key="8">8</button><button data-key="9">9</button><button data-key="clear">Clear</button><button data-key="0">0</button><button data-key="back" aria-label="Delete">⌫</button></div>
+      <div class="modal-actions"><button class="secondary-btn" id="keypadCancel">Cancel</button><button class="primary-btn" id="keypadEnter">Enter</button></div>
+    </div>
+  </div>
   <div class="modal-backdrop" id="reselectModal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
       <h2 id="modalTitle">Locate this PDF</h2>
