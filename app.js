@@ -8,7 +8,7 @@ const stage = $('pdfStage'), pagesEl = $('pages'), picker = $('filePicker'), sid
 let library = [];
 try { library = JSON.parse(localStorage.getItem(KEY) || '[]').filter(x => x && x.id && x.name); } catch {}
 let activeId = null, pendingId = null, doc = null, loadingTask = null, observer = null;
-let pages = [], current = 1, zoom = 1, ticket = 0, jumpTop = null, laidOutWidth = 0, toastTimer, resizeTimer;
+let pages = [], current = 1, zoom = null, pinch = null, pinchedAt = 0, ticket = 0, jumpTop = null, laidOutWidth = 0, laidOutHeight = 0, toastTimer, resizeTimer;
 
 const saveLibrary = () => { try { localStorage.setItem(KEY, JSON.stringify(library)); } catch { toast('Could not save the document list.'); } };
 function toast(message) {
@@ -123,7 +123,7 @@ $('closeDocument').onclick = closeDocument;
 
 async function show(item, data) {
   release(); const mine = ticket;
-  activeId = item.id; current = 1; zoom = 1; setView(true); renderLibrary();
+  activeId = item.id; current = 1; zoom = item.zoom || null; setView(true); renderLibrary();
   $('documentTitle').textContent = item.name; $('pageCount').textContent = 'Loading…';
   try {
     const task = loadingTask = pdfjs.getDocument({
@@ -167,14 +167,18 @@ async function render(p) {
   p.task = p.page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport });
   try { await p.task.promise; } catch (e) { if (e?.name !== 'RenderingCancelledException') toast('A page could not be drawn.'); }
 }
-// Size every page to the reading area, and draw only those near the screen.
+// zoom === null means "fit the whole page"; a number is a fraction of the page-width fit.
+const availWidth = () => Math.max(100, stage.clientWidth - 16);
 function layout() {
   observer?.disconnect();
-  laidOutWidth = stage.clientWidth;
-  const width = Math.max(100, laidOutWidth - 16) * zoom;
-  for (const p of pages) { free(p); p.el.style.width = `${width}px`; p.el.style.height = `${width * p.h / p.w}px`; }
+  laidOutWidth = stage.clientWidth; laidOutHeight = stage.clientHeight;
+  const avail = availWidth(), tall = Math.max(100, laidOutHeight - 16);
+  for (const p of pages) {
+    const width = zoom === null ? Math.min(avail, tall * p.w / p.h) : avail * zoom;
+    free(p); p.el.style.width = `${width}px`; p.el.style.height = `${width * p.h / p.w}px`;
+  }
   observer = new IntersectionObserver(entries => {
-    for (const e of entries) { const p = pages[e.target.dataset.n - 1]; if (e.isIntersecting) render(p); else free(p); }
+    for (const e of entries) { const p = pages[e.target.dataset.n - 1]; if (!p) continue; if (e.isIntersecting) render(p); else free(p); }
   }, { root: stage, rootMargin: '100% 0px' });
   for (const p of pages) observer.observe(p.el);
 }
@@ -195,6 +199,7 @@ stage.addEventListener('scroll', () => {
 }, { passive: true });
 // A swipe scrolls and does not fire click; only a tap turns the page.
 stage.addEventListener('click', e => {
+  if (Date.now() - pinchedAt < 500) return;
   const box = stage.getBoundingClientRect();
   goTo(current + (e.clientX < box.left + box.width / 2 ? -1 : 1));
 });
@@ -202,12 +207,73 @@ $('prevPage').onclick = () => goTo(current - 1);
 $('nextPage').onclick = () => goTo(current + 1);
 $('pageNumber').onchange = e => goTo(e.target.value);
 function relayout() { if (!pages.length) return; const n = current; layout(); goTo(n); }
-function setZoom(z) { zoom = Math.max(1, Math.min(3, z)); relayout(); }
-$('zoomOut').onclick = () => setZoom(zoom - .25);
-$('zoomIn').onclick = () => setZoom(zoom + .25);
+
+const shownZoom = () => zoom ?? pages[current - 1].el.offsetWidth / availWidth();
+// The lower limit never stops you from getting back to a whole page.
+function clampZoom(z) {
+  const p = pages[current - 1];
+  const fit = (stage.clientHeight - 16) * p.w / p.h / availWidth();
+  return Math.max(Math.min(.5, fit), Math.min(3, z));
+}
+function remember() {
+  const item = library.find(x => x.id === activeId);
+  if (item) { item.zoom = zoom; saveLibrary(); }
+}
+// Change the zoom while keeping the point at (x, y) on the screen in place.
+function zoomTo(z, x, y, dx = x, dy = y) {
+  if (!pages.length) return;
+  const box = stage.getBoundingClientRect();
+  const under = pages.find(p => p.el.getBoundingClientRect().bottom > y) || pages[pages.length - 1];
+  const r = under.el.getBoundingClientRect();
+  const fx = (x - r.left) / r.width, fy = (y - r.top) / r.height;
+  zoom = clampZoom(z); layout();
+  const after = under.el.getBoundingClientRect();
+  stage.scrollLeft += after.left + fx * after.width - dx;
+  stage.scrollTop += after.top + fy * after.height - dy;
+  jumpTop = null; remember();
+}
+function stepZoom(step) {
+  if (!pages.length) return;
+  const b = stage.getBoundingClientRect();
+  zoomTo(shownZoom() + step, b.left + b.width / 2, b.top + b.height / 2);
+}
+$('zoomOut').onclick = () => stepZoom(-.1);
+$('zoomIn').onclick = () => stepZoom(.1);
+$('zoomFit').onclick = () => { zoom = null; remember(); relayout(); };
+
+/* Pinch: preview with a transform, then redraw sharply when the fingers lift. */
+const spread = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+const middle = t => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
+stage.addEventListener('touchstart', e => {
+  if (e.touches.length !== 2 || !pages.length) return;
+  e.preventDefault();
+  const m = middle(e.touches), r = pagesEl.getBoundingClientRect(), base = shownZoom();
+  pagesEl.style.transformOrigin = `${m.x - r.left}px ${m.y - r.top}px`;
+  pinch = { start: m, end: m, distance: spread(e.touches) || 1, base, scale: 1 };
+}, { passive: false });
+stage.addEventListener('touchmove', e => {
+  if (!pinch || e.touches.length < 2) return;
+  e.preventDefault();
+  pinch.end = middle(e.touches);
+  pinch.scale = clampZoom(pinch.base * spread(e.touches) / pinch.distance) / pinch.base;
+  pagesEl.style.transform = `translate(${pinch.end.x - pinch.start.x}px, ${pinch.end.y - pinch.start.y}px) scale(${pinch.scale})`;
+}, { passive: false });
+function endPinch(e) {
+  if (!pinch || e.touches.length >= 2) return;
+  const p = pinch; pinch = null; pinchedAt = Date.now();
+  pagesEl.style.transform = '';
+  if (Math.abs(p.scale - 1) > .02) zoomTo(p.base * p.scale, p.start.x, p.start.y, p.end.x, p.end.y);
+}
+stage.addEventListener('touchend', endPinch);
+stage.addEventListener('touchcancel', endPinch);
+// Stop Safari from zooming the whole app instead.
+for (const type of ['gesturestart', 'gesturechange']) document.addEventListener(type, e => e.preventDefault());
+
 new ResizeObserver(() => {
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => { if (stage.clientWidth && stage.clientWidth !== laidOutWidth) relayout(); }, 150);
+  resizeTimer = setTimeout(() => {
+    if (stage.clientWidth && (stage.clientWidth !== laidOutWidth || stage.clientHeight !== laidOutHeight)) relayout();
+  }, 150);
 }).observe(stage);
 
 /* Side menu */
