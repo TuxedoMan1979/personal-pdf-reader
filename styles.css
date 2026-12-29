@@ -23,3 +23,9 @@
 .star{flex:none;width:34px;height:34px;padding:0;border:0;background:transparent;color:#71859a;font-size:22px;line-height:1}
 .star.on{color:#ffd33d}
 .file-item{gap:5px;padding-left:4px}
+/* iPadOS blurs the top edge unless an opaque, fixed, full-width element sits there. */
+:root{--top-edge:max(env(safe-area-inset-top, 0px), 6px)}
+.app{padding-top:var(--top-edge)}
+.status-shield{height:var(--top-edge)}
+.document-bar{position:fixed;top:0;left:0;right:0;z-index:16;height:calc(54px + var(--top-edge));padding-top:var(--top-edge)}
+.workspace:has(#documentBar:not([hidden])) .sidebar{padding-top:54px}
