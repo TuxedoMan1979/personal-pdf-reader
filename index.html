@@ -12,13 +12,7 @@
 </head>
 <body>
 <div class="app" id="app">
-  <header class="topbar">
-    <button class="icon-btn" id="sidebarToggle" aria-label="Show or hide document list" title="Show or hide documents">☰</button>
-    <div class="brand">PDF Reader</div>
-    <div class="top-spacer"></div>
-    <button class="text-btn" id="addButton">＋ Add PDFs</button>
-    <input id="filePicker" type="file" accept="application/pdf,.pdf" multiple hidden>
-  </header>
+  <div class="status-shield" aria-hidden="true"></div>
   <main class="workspace">
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-heading">
@@ -58,6 +52,7 @@
       </div>
     </section>
   </main>
+  <input id="filePicker" type="file" accept="application/pdf,.pdf" multiple hidden>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <div class="modal-backdrop" id="reselectModal" hidden>
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">

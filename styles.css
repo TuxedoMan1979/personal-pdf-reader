@@ -14,3 +14,12 @@
 /* A fixed, opaque top bar stops the iPadOS blur without using extra space. */
 .topbar{position:fixed;top:0;left:0;right:0;height:calc(58px + env(safe-area-inset-top));padding-top:env(safe-area-inset-top)}
 .app{padding-top:calc(58px + env(safe-area-inset-top))}
+/* No top menu. The shield covers only the iPad status bar, to limit the system blur. */
+.app{padding-top:env(safe-area-inset-top)}
+.status-shield{position:fixed;top:0;left:0;right:0;height:env(safe-area-inset-top);background:#182230;z-index:15}
+/* The page controls float over the PDF, so showing them does not resize the page. */
+.document-bar{position:absolute;top:0;left:0;right:0;z-index:3}
+.document-bar[hidden]{display:none}
+.star{flex:none;width:34px;height:34px;padding:0;border:0;background:transparent;color:#71859a;font-size:22px;line-height:1}
+.star.on{color:#ffd33d}
+.file-item{gap:5px;padding-left:4px}

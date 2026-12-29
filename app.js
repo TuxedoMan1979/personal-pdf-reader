@@ -47,11 +47,14 @@ function renderLibrary() {
   for (const item of library) {
     const row = document.createElement('div'); row.className = 'file-item' + (item.id === activeId ? ' selected' : '');
     const open = document.createElement('button'); open.className = 'file-open';
-    const icon = document.createElement('span'); icon.className = 'file-icon'; icon.textContent = 'PDF';
+    const star = document.createElement('button'); star.className = 'star' + (item.star ? ' on' : '');
+    star.textContent = item.star ? '\u2605\uFE0E' : '\u2606\uFE0E';
+    star.setAttribute('aria-label', `Favourite ${item.name}`); star.setAttribute('aria-pressed', String(!!item.star));
+    star.onclick = () => { item.star = !item.star; saveLibrary(); renderLibrary(); };
     const name = document.createElement('span'); name.className = 'file-name';
     const twins = library.filter(x => x.name === item.name).length > 1;
     name.textContent = item.name + (twins && item.size ? ` (${(item.size / 1048576).toFixed(2)} MB)` : '');
-    open.append(icon, name); open.onclick = () => openSaved(item);
+    open.append(name); open.onclick = () => openSaved(item);
     const remove = document.createElement('button'); remove.className = 'remove-file'; remove.textContent = '×';
     remove.setAttribute('aria-label', `Remove ${item.name}`);
     remove.onclick = async () => {
@@ -60,7 +63,7 @@ function renderLibrary() {
       if (activeId === item.id) closeDocument(); else renderLibrary();
       try { await deleteCopy(item.id); } catch {}
     };
-    row.append(open, remove); list.append(row);
+    row.append(star, open, remove); list.append(row);
   }
 }
 
@@ -107,12 +110,17 @@ picker.onchange = async () => {
   if (added.length) navigator.storage?.persist?.().catch(() => {});
 };
 function openPicker(forId = null) { pendingId = forId; picker.value = ''; picker.click(); }
-for (const id of ['addButton', 'sidebarAdd', 'welcomeAdd']) $(id).onclick = () => openPicker();
+for (const id of ['sidebarAdd', 'welcomeAdd']) $(id).onclick = () => openPicker();
 $('chooseAgain').onclick = () => { $('reselectModal').hidden = true; openPicker(pendingId); };
 $('cancelReselect').onclick = () => { $('reselectModal').hidden = true; pendingId = null; };
 
 /* Viewer */
-function setView(open) { $('welcome').hidden = open; $('documentBar').hidden = !open; stage.hidden = !open; }
+function setControls(show) {
+  sidebar.classList.toggle('collapsed', !show); handle.hidden = !show;
+  $('documentBar').hidden = !show || $('welcome').hidden === false;
+}
+// Menus are always shown when a document is opened or closed.
+function setView(open) { $('welcome').hidden = open; stage.hidden = !open; setControls(true); }
 function release() {
   ticket++; observer?.disconnect();
   for (const p of pages) free(p);
@@ -200,13 +208,21 @@ stage.addEventListener('scroll', () => {
 // A swipe scrolls and does not fire click; only a tap turns the page.
 stage.addEventListener('click', e => {
   if (Date.now() - pinchedAt < 500) return;
-  const box = stage.getBoundingClientRect();
-  goTo(current + (e.clientX < box.left + box.width / 2 ? -1 : 1));
+  const box = stage.getBoundingClientRect(), x = (e.clientX - box.left) / box.width;
+  if (x < 1 / 3) goTo(current - 1);
+  else if (x > 2 / 3) goTo(current + 1);
+  else setControls($('documentBar').hidden);
 });
 $('prevPage').onclick = () => goTo(current - 1);
 $('nextPage').onclick = () => goTo(current + 1);
 $('pageNumber').onchange = e => goTo(e.target.value);
-function relayout() { if (!pages.length) return; const n = current; layout(); goTo(n); }
+// Keep the same spot on the same page when the reading area changes size.
+function relayout() {
+  if (!pages.length) return;
+  const n = current, el = pages[n - 1].el, into = (stage.scrollTop - el.offsetTop + 8) / (el.offsetHeight || 1);
+  layout(); goTo(n);
+  if (into > 0 && into < 1) { stage.scrollTop += into * el.offsetHeight; jumpTop = stage.scrollTop; }
+}
 
 const shownZoom = () => zoom ?? pages[current - 1].el.offsetWidth / availWidth();
 // The lower limit never stops you from getting back to a whole page.
@@ -283,10 +299,6 @@ function setWidth(w) {
   try { localStorage.setItem('pdf-reader-sidebar-width', width); } catch {}
 }
 try { setWidth(Number(localStorage.getItem('pdf-reader-sidebar-width')) || 290); } catch {}
-$('sidebarToggle').onclick = () => {
-  const hidden = sidebar.classList.toggle('collapsed'); handle.hidden = hidden;
-  $('sidebarToggle').setAttribute('aria-expanded', String(!hidden));
-};
 let dragging = false;
 handle.onpointerdown = e => { dragging = true; handle.setPointerCapture(e.pointerId); e.preventDefault(); };
 handle.onpointermove = e => { if (dragging) setWidth(e.clientX); };
